@@ -10,7 +10,9 @@
  * - Zero execution of arbitrary strings (no eval, no Function constructor).
  */
 
-module.exports = function handler(req, res) {
+const { neon } = require('@neondatabase/serverless');
+
+module.exports = async function handler(req, res) {
   // Set security headers
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -24,7 +26,7 @@ module.exports = function handler(req, res) {
   }
 
   try {
-    // Safely retrieve payload (Vercel automatically parses JSON bodies, with fallback check)
+    // Safely retrieve payload (handles pre-parsed JSON and stringified JSON)
     let body = req.body;
     if (typeof body === 'string') {
       try {
@@ -44,7 +46,7 @@ module.exports = function handler(req, res) {
 
     const { num1, num2, operator } = body;
 
-    // Strict validation: num1 and num2 must strictly be numbers and finite
+    // Strict validation: num1 and num2 must strictly be finite numbers
     if (typeof num1 !== 'number' || !Number.isFinite(num1)) {
       return res.status(400).json({
         error: 'Validation Error: num1 must be a valid finite number.'
@@ -57,7 +59,7 @@ module.exports = function handler(req, res) {
       });
     }
 
-    // Operator validation & arithmetic execution using strict switch statement
+    // Operator validation & arithmetic execution
     let result;
     switch (operator) {
       case '+':
@@ -70,7 +72,6 @@ module.exports = function handler(req, res) {
         result = num1 * num2;
         break;
       case '/':
-        // Handle division by zero gracefully
         if (num2 === 0) {
           return res.status(400).json({
             error: 'Division by zero is not allowed.'
@@ -79,14 +80,22 @@ module.exports = function handler(req, res) {
         result = num1 / num2;
         break;
       default:
-        // Reject any non-whitelisted operator
         return res.status(400).json({
           error: 'Validation Error: Invalid operator. Supported operators are +, -, *, and /.'
         });
     }
 
-    // Mitigate IEEE 754 floating-point inaccuracies (e.g., 0.1 + 0.2 = 0.30000000000000004)
+    // Mitigate IEEE 754 floating-point inaccuracies
     const normalizedResult = parseFloat(result.toPrecision(14));
+
+    // Securely connect to Neon using your encrypted Vercel environment variable
+    const sql = neon(process.env.DATABASE_URL);
+
+    // Save calculation record to Neon PostgreSQL (uses parameterized input to prevent SQL injection)
+    await sql`
+      INSERT INTO calculations (num1, num2, operation, result)
+      VALUES (${num1}, ${num2}, ${operator}, ${normalizedResult})
+    `;
 
     return res.status(200).json({
       success: true,
@@ -99,4 +108,3 @@ module.exports = function handler(req, res) {
     });
   }
 };
-
